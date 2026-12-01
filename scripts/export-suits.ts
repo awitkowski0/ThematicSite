@@ -534,17 +534,36 @@ export function exportSuits() {
   }
   let missingGuideEntryCount = 0
 
-  // Only what players can actually have: WIP suits are left out entirely (no listing, page or images), and when
-  // THEMATIC_RELEASED_SUITS names a file of suit ids (one per line; the host's build lists the published release
-  // jars' armors/), suits the tree has but the release doesn't (e.g. next release's kits marked non-WIP) are too.
+  // What the release has (owner, 2026-12-01: nobody should learn what is being worked on from the site).
+  // THEMATIC_RELEASED_SUITS names a file the host's build writes from the published release jars, one line per
+  // suit: "<id>\t<released|wip>\t<ability ids, comma-separated, as the release resolves them>"; kits only in the
+  // wip pack are left out of it. Suits not in it (the branch's kits ahead of a release) are not exported at all.
+  // A suit takes the release's WIP status; a WIP suit is its model only (what an Uncraftable Ticket shows):
+  // no abilities, stats or recipe. A released suit shows only abilities the release gives it.
   const releasedFile = process.env.THEMATIC_RELEASED_SUITS
-  const released = releasedFile ? new Set(fs.readFileSync(releasedFile, 'utf8').split(/\s+/).filter(Boolean)) : null
+  const released = releasedFile
+    ? new Map(
+        fs.readFileSync(releasedFile, 'utf8').split('\n').filter(Boolean).map((l) => {
+          const [i, s, a] = l.split('\t')
+          return [i, { wip: s === 'wip', abilities: new Set((a ?? '').split(',').filter(Boolean)) }] as const
+        }),
+      )
+    : null
   const withheld: string[] = []
   for (const id of allIds) {
     const merged = mergeCache.get(id)!
-    if (merged.wip || (released && !released.has(id))) {
-      withheld.push(id)
-      continue
+    if (released) {
+      if (!released.has(id)) {
+        withheld.push(id)
+        continue
+      }
+      const rel = released.get(id)!
+      merged.wip = rel.wip
+      merged.abilities = rel.wip ? [] : merged.abilities.filter((a) => rel.abilities.has(a.id))
+      if (rel.wip) {
+        merged.stats = []
+        merged.recipe = DEFAULT_RECIPE
+      }
     }
     const displayName = suitNames.get(id)
     if (!displayName) missingGuideEntryCount++
@@ -641,7 +660,7 @@ export function exportSuits() {
     ),
   )
 
-  console.log(`[export-suits] withheld ${withheld.length} WIP/unreleased suit(s)${released ? ` (release list: ${released.size} ids)` : ' (no release list)'}`)
+  console.log(`[export-suits] withheld ${withheld.length} suit(s) not in the release${released ? ` (release list: ${released.size} ids)` : ' (no release list)'}`)
   console.log(`[export-suits] wrote ${suits.length} suits (${releasedCount} released, ${suits.length - releasedCount} WIP) across ${collectionsOut.length} collections`)
   console.log(`[export-suits] crafting-tree map covers ${Object.keys(recipeGraph).length} distinct thematic components`)
   console.log(`[export-suits] geo: ${geoStats.own} own, ${geoStats.parent} parent's, ${geoStats.skinStyle} skin_style; ${missingTextures.length} suit(s) without a texture${missingTextures.length ? `: ${missingTextures.join(', ')}` : ''}`)

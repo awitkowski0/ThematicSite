@@ -43,6 +43,21 @@ import {
   titleCase,
 } from './lib'
 
+// THEMATIC_RELEASED_GUIDE names a folder holding the published release jars' guide (assets/thematic/guide/...),
+// extracted by the host's build: categories and entries then come from it, exactly as players' in-game guide has
+// them, so the branch's entries for kits, blocks and moves not released yet never reach the site (owner, 2026-12-01).
+function guideFiles(relDir: string): { rel: string; file: string }[] {
+  const root = process.env.THEMATIC_RELEASED_GUIDE
+  if (!root) return listResources(relDir)
+  const base = path.join(root, relDir)
+  if (!fs.existsSync(base)) return []
+  return (fs.readdirSync(base, { recursive: true }) as string[])
+    .map((r) => r.split(path.sep).join('/'))
+    .filter((r) => r.endsWith('.json'))
+    .sort()
+    .map((rel) => ({ rel, file: path.join(base, rel) }))
+}
+
 requireSourceExists()
 
 const NS = 'thematic'
@@ -341,7 +356,7 @@ function loadBook(): { book: Required<RawBook>; categories: Map<string, Category
   }
 
   const categories = new Map<string, Category>()
-  for (const { rel, file } of listResources(GUIDE_CATEGORIES_REL)) {
+  for (const { rel, file } of guideFiles(GUIDE_CATEGORIES_REL)) {
     const slug = rel.replace(/\.json$/, '')
     const id = `${NS}:${slug}`
     const raw = readJson<RawCategory>(file)
@@ -361,7 +376,7 @@ function loadBook(): { book: Required<RawBook>; categories: Map<string, Category
   }
 
   const entries = new Map<string, Entry>()
-  for (const { rel, file } of listResources(GUIDE_ENTRIES_REL)) {
+  for (const { rel, file } of guideFiles(GUIDE_ENTRIES_REL)) {
     const p = rel.replace(/\.json$/, '')
     const id = `${NS}:${p}`
     const raw = readJson<RawEntry>(file)
@@ -765,6 +780,19 @@ export function exportBook() {
   if (fs.existsSync(oresFile)) oresData = readJson(oresFile)
 
   const { book, categories: allCategories, entries: allEntries } = loadBook()
+
+  // With the release's guide: a suit's abilities page only for a suit the site lists as released (a WIP suit is
+  // its model only).
+  if (process.env.THEMATIC_RELEASED_GUIDE) {
+    for (const [id, e] of allEntries) {
+      const shown = e.pages.every((pg) => {
+        if (pg.type !== 'suit_abilities') return true
+        const s = suits.get(String(pg.raw.suit ?? '').replace(/^[a-z_]+:/, ''))
+        return !!s && !s.wip
+      })
+      if (!shown) allEntries.delete(id)
+    }
+  }
 
   // Parent that names nothing, entry in a category that names nothing: reported, as the game does.
   for (const c of allCategories.values()) if (c.parent && !allCategories.has(c.parent)) problems.push(`${c.id}: parent category '${c.parent}' does not exist`)
