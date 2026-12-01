@@ -534,8 +534,18 @@ export function exportSuits() {
   }
   let missingGuideEntryCount = 0
 
+  // Only what players can actually have: WIP suits are left out entirely (no listing, page or images), and when
+  // THEMATIC_RELEASED_SUITS names a file of suit ids (one per line; the host's build lists the published release
+  // jars' armors/), suits the tree has but the release doesn't (e.g. next release's kits marked non-WIP) are too.
+  const releasedFile = process.env.THEMATIC_RELEASED_SUITS
+  const released = releasedFile ? new Set(fs.readFileSync(releasedFile, 'utf8').split(/\s+/).filter(Boolean)) : null
+  const withheld: string[] = []
   for (const id of allIds) {
     const merged = mergeCache.get(id)!
+    if (merged.wip || (released && !released.has(id))) {
+      withheld.push(id)
+      continue
+    }
     const displayName = suitNames.get(id)
     if (!displayName) missingGuideEntryCount++
 
@@ -631,6 +641,7 @@ export function exportSuits() {
     ),
   )
 
+  console.log(`[export-suits] withheld ${withheld.length} WIP/unreleased suit(s)${released ? ` (release list: ${released.size} ids)` : ' (no release list)'}`)
   console.log(`[export-suits] wrote ${suits.length} suits (${releasedCount} released, ${suits.length - releasedCount} WIP) across ${collectionsOut.length} collections`)
   console.log(`[export-suits] crafting-tree map covers ${Object.keys(recipeGraph).length} distinct thematic components`)
   console.log(`[export-suits] geo: ${geoStats.own} own, ${geoStats.parent} parent's, ${geoStats.skinStyle} skin_style; ${missingTextures.length} suit(s) without a texture${missingTextures.length ? `: ${missingTextures.join(', ')}` : ''}`)

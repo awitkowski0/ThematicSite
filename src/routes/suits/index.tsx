@@ -41,7 +41,6 @@ const grid = 'mt-3 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 lg:grid-cols-
 
 function SuitsIndex() {
   const [query, setQuery] = useState('')
-  const [showWip, setShowWip] = useState(false)
 
   const groups = useMemo(() => familiesByCollection(), [])
   const normalized = query.trim().toLowerCase()
@@ -49,7 +48,7 @@ function SuitsIndex() {
   const characterCount = suits.filter((s) => !s.parent && !s.wip).length
   const variantCount = suits.filter((s) => s.parent && !s.wip).length
 
-  const visible = (s: Suit) => (showWip || !s.wip) && (!normalized || s.name.toLowerCase().includes(normalized))
+  const visible = (s: Suit) => !s.wip && (!normalized || s.name.toLowerCase().includes(normalized))
   const matches = normalized ? suits.filter(visible).sort((a, b) => Number(!!a.parent) - Number(!!b.parent) || a.name.localeCompare(b.name)) : []
 
   return (
@@ -67,10 +66,6 @@ function SuitsIndex() {
           placeholder="Filter suits…"
           className="tb-inset w-full max-w-sm rounded-md px-3 py-2 text-sm outline-none focus:!border-blue-400"
         />
-        <label className="flex items-center gap-2 text-sm text-neutral-400">
-          <input type="checkbox" checked={showWip} onChange={(e) => setShowWip(e.target.checked)} className="h-4 w-4 accent-accent" />
-          Show WIP suits
-        </label>
       </div>
 
       {normalized ? (
@@ -96,7 +91,7 @@ function SuitsIndex() {
                 </h2>
                 <ul className={grid}>
                   {shown.map((f) => (
-                    <SuitCard key={f.base.id} suit={f.base} versions={f.variants.filter((v) => showWip || !v.wip).length} />
+                    <SuitCard key={f.base.id} suit={f.base} versions={f.variants.filter((v) => !v.wip).length} />
                   ))}
                 </ul>
               </section>
