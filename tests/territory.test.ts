@@ -45,6 +45,7 @@ test('log lines', () => {
   assert.equal(describeLog({ ...base, kind: 'capture' }), 'Bats captured Harbour')
   assert.equal(describeLog({ ...base, kind: 'capture', other: 'Owls' }), 'Bats captured Harbour from Owls')
   assert.equal(describeLog({ ...base, kind: 'contest' }), 'Harbour is contested; Bats holds it')
+  assert.equal(describeLog({ ...base, kind: 'decay' }), 'Harbour decayed - Bats left it unguarded')
   assert.equal(describeLog({ ...base, kind: 'payout', guild_points: 1500, guild_xp: 2000, zones: 1 }), 'Bats earned 1,500 guild points and 2,000 XP for 1 zone')
   assert.equal(describeLog({ ...base, kind: 'end', other: 'time' }), 'The event ended. Bats won (time)')
 })

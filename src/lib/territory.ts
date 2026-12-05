@@ -37,7 +37,7 @@ export type Territory = {
   /** Newest first, up to 60. Absent on older servers. */
   log?: TerritoryLogEntry[]
 }
-export type LogKind = 'capture' | 'contest' | 'payout' | 'start' | 'end'
+export type LogKind = 'capture' | 'contest' | 'decay' | 'payout' | 'start' | 'end'
 export type TerritoryLogEntry = {
   at: string
   kind: LogKind
@@ -52,6 +52,8 @@ export type TerritoryLogEntry = {
 
 export const TERRITORY_API = '/api/events/v1/territory'
 export const REFRESH_MS = 10_000
+/** A held zone nobody guards goes back to neutral after this long. */
+export const DECAY_MS = 30 * 60_000
 /** Payouts run on the :00 and :30 marks of the clock. */
 export const PAYOUT_INTERVAL_MS = 30 * 60_000
 /** Shown only when the API sends no prizes. */
@@ -176,6 +178,8 @@ export function describeLog(e: TerritoryLogEntry): string {
       return e.other ? `${guild} captured ${zone} from ${e.other}` : `${guild} captured ${zone}`
     case 'contest':
       return `${zone} is contested${e.guild ? `; ${e.guild} holds it` : ''}`
+    case 'decay':
+      return `${zone} decayed - ${e.guild ?? 'its guild'} left it unguarded`
     case 'payout': {
       const n = e.zones ?? 0
       const gp = (e.guild_points ?? 0).toLocaleString('en-US')

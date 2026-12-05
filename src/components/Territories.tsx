@@ -103,7 +103,7 @@ const ROW_H = 64
 const ROW_GAP = 8
 const clock2 = (n: number) => (n >= 0 ? duration(n) : '0s')
 
-const KIND_ICON: Record<TerritoryLogEntry['kind'], string> = { capture: '⚔️', contest: '🔥', payout: '💰', start: '🚩', end: '🏆' }
+const KIND_ICON: Record<TerritoryLogEntry['kind'], string> = { capture: '⚔️', contest: '🔥', decay: '💤', payout: '💰', start: '🚩', end: '🏆' }
 
 const css = `
 @keyframes tl-in { from { opacity: 0; transform: translateY(-8px) scale(.98); background-color: rgba(250,204,21,.25) } to { opacity: 1; transform: none } }
@@ -150,6 +150,7 @@ function Header({ data, now, age, stale }: { data: Territory; now: number; age: 
           <Stat label="Next payout" value={clock2(payout - now)} sub="Zones held at :00 and :30 score" />
           <Stat label="Season ends" value={end > now ? duration(end - now) : 'Ending now'} sub="The final ranking wins the prizes" />
         </div>
+        <p className={muted}>Zones decay to neutral after 30 minutes unguarded, so keep someone on what you hold.</p>
       </div>
     )
   }
