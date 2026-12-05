@@ -5,13 +5,20 @@ import {
   LIVE_MAP_PATH,
   NEUTRAL,
   boundsOf,
+  ago,
+  describeLog,
   duration,
+  effectivePrizes,
   fillOpacity,
+  logKey,
+  nextPayout,
   ordinal,
   pointsAttr,
+  ranked,
   serverNow,
   useTerritory,
   type Territory,
+  type TerritoryLogEntry,
   type TerritoryZone,
 } from '../lib/territory'
 
@@ -92,42 +99,216 @@ export function ZoneMap({ zones, hover, onHover }: { zones: TerritoryZone[]; hov
   )
 }
 
-function Header({ data, now }: { data: Territory; now: number }) {
-  const left = Date.parse(data.ends_at) - now
-  if (data.status === 'running') {
+const ROW_H = 64
+const ROW_GAP = 8
+const clock2 = (n: number) => (n >= 0 ? duration(n) : '0s')
+
+const KIND_ICON: Record<TerritoryLogEntry['kind'], string> = { capture: '⚔️', contest: '🔥', payout: '💰', start: '🚩', end: '🏆' }
+
+const css = `
+@keyframes tl-in { from { opacity: 0; transform: translateY(-8px) scale(.98); background-color: rgba(250,204,21,.25) } to { opacity: 1; transform: none } }
+.tl-new { animation: tl-in .7s ease-out }
+@keyframes tl-pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+.tl-live { animation: tl-pulse 1.6s ease-in-out infinite }
+@keyframes tl-cap { to { stroke-dashoffset: -40 } }
+@media (prefers-reduced-motion: reduce) { .tl-new, .tl-live { animation: none } .tl-row { transition: none !important } }
+`
+
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className={`${box} py-3`}>
+      <div className="text-xs uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{label}</div>
+      <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
+      {sub && <div className={muted}>{sub}</div>}
+    </div>
+  )
+}
+
+function Header({ data, now, age, stale }: { data: Territory; now: number; age: number; stale: boolean }) {
+  const running = data.status === 'running'
+  const end = Date.parse(data.ends_at)
+  const payout = nextPayout(now)
+  const badge = running ? (
+    <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+      <span className={`h-2 w-2 rounded-full ${stale ? 'bg-amber-500' : 'bg-emerald-500 tl-live'}`} />
+      {stale ? 'STALE' : 'LIVE'}
+    </span>
+  ) : (
+    <span className="inline-flex items-center rounded-full bg-neutral-500/15 px-3 py-1 text-sm font-semibold text-neutral-500">
+      {data.status === 'ended' ? 'ENDED' : data.status === 'offline' ? 'OFFLINE' : 'NO EVENT'}
+    </span>
+  )
+  const updated = <span className={muted}>Updated {age < 3000 ? 'just now' : `${ago(age)}`}</span>
+  if (running) {
     return (
-      <p className={muted}>
-        <span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-500 align-middle" />
-        Live. {left > 0 ? `Ends in ${duration(left)}.` : 'Ending now.'} The ranking when it ends pays out. Updates every 15 seconds.
-      </p>
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {badge}
+          {updated}
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Stat label="Next payout" value={clock2(payout - now)} sub="Zones held at :00 and :30 score" />
+          <Stat label="Season ends" value={end > now ? duration(end - now) : 'Ending now'} sub="The final ranking wins the prizes" />
+        </div>
+      </div>
     )
   }
-  if (data.status === 'ended') return <p className={muted}>This week's event has ended. Final standings below; the next one starts on Sunday.</p>
   const start = Date.parse(data.starts_at)
-  if (data.status === 'offline') return <p className={muted}>The event server is not reporting right now. This page retries every few seconds.</p>
-  return <p className={muted}>{start > now ? `The next event starts in ${duration(start - now)}.` : 'No event is running right now.'}</p>
+  const text =
+    data.status === 'ended'
+      ? "This week's event has ended. Final standings below; the next one starts on Sunday."
+      : data.status === 'offline'
+        ? 'The event server is not reporting right now. This page keeps retrying.'
+        : start > now
+          ? `The next event starts in ${duration(start - now)}.`
+          : 'No event is running right now.'
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {badge}
+      <span className={muted}>{text}</span>
+      {updated}
+    </div>
+  )
+}
+
+function Leaderboard({ data }: { data: Territory }) {
+  const rows = ranked(data.standings)
+  const prizes = effectivePrizes(data.prizes)
+  if (rows.length === 0) return <p className={`mt-2 ${muted}`}>No guild has scored yet. Hold a zone at a payout to score.</p>
+  const held = (g: string) => data.zones.filter((z) => z.holder === g)
+  return (
+    <ol className="relative mt-3" style={{ height: rows.length * (ROW_H + ROW_GAP) - ROW_GAP }}>
+      {rows.map((s, i) => {
+        const prize = prizes.find((p) => p.place === s.place)
+        const zs = held(s.guild)
+        return (
+          <li
+            key={s.guild}
+            className={`tl-row ${box} absolute inset-x-0 flex items-center gap-3 overflow-hidden py-0 transition-transform duration-700 ease-in-out`}
+            style={{ height: ROW_H, transform: `translateY(${i * (ROW_H + ROW_GAP)}px)`, borderLeft: `4px solid ${s.color}` }}
+          >
+            <span className="w-7 shrink-0 text-center text-lg font-bold tabular-nums">{s.place <= 3 ? ['🥇', '🥈', '🥉'][s.place - 1] : s.place}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="truncate font-medium">{s.guild}</span>
+                <span className="shrink-0 text-sm tabular-nums">
+                  <b>{s.score.toLocaleString('en-US')}</b> <span className="text-neutral-500">pts</span>
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+                <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.max(2, s.share * 100)}%`, background: s.color }} />
+              </div>
+              <div className="mt-1 flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
+                {zs.slice(0, 8).map((z) => (
+                  <span key={z.id} title={z.name} className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} />
+                ))}
+                <span className="ml-1 truncate">
+                  {s.zones} {s.zones === 1 ? 'zone' : 'zones'}
+                  {prize ? ` · wins ${prize.guild_points.toLocaleString('en-US')} GP + ${prize.guild_xp.toLocaleString('en-US')} XP` : ''}
+                </span>
+              </div>
+            </div>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function ZoneCards({ zones, hover, onHover, now }: { zones: TerritoryZone[]; hover: string | null; onHover: (id: string | null) => void; now: number }) {
+  return (
+    <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+      {zones.map((z) => {
+        const colour = z.state === 'neutral' ? NEUTRAL : z.color
+        return (
+          <li
+            key={z.id}
+            className={`${box} py-2 ${hover === z.id ? 'ring-2 ring-neutral-400 dark:ring-neutral-600' : ''}`}
+            style={{ borderTop: `3px solid ${z.state === 'contested' ? CONTESTED : colour}` }}
+            onMouseEnter={() => onHover(z.id)}
+            onMouseLeave={() => onHover(null)}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-medium">{z.name}</span>
+              {z.state === 'contested' && <span className="shrink-0 rounded bg-red-500/15 px-1.5 text-xs font-semibold text-red-500">CONTESTED</span>}
+            </div>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400">{stateText(z, now)}</p>
+            {z.state === 'capturing' && (
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+                <div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.round(z.progress * 100)}%`, background: z.capturing_color ?? colour }} />
+              </div>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function EventLog({ log, now }: { log: TerritoryLogEntry[] | undefined; now: number }) {
+  const seen = useRef<Set<string> | null>(null)
+  const entries = log ?? []
+  // The first render shows everything quietly; anything that appears afterwards animates in.
+  const fresh = new Set<string>()
+  if (seen.current) for (const e of entries) if (!seen.current.has(logKey(e))) fresh.add(logKey(e))
+  useEffect(() => {
+    seen.current = new Set(entries.map(logKey))
+  })
+  return (
+    <section>
+      <h2 className="text-xl font-semibold">Event log</h2>
+      {entries.length === 0 ? (
+        <p className={`mt-2 ${muted}`}>{log ? 'Nothing has happened yet. Captures, contests and payouts will show up here as they happen.' : 'The event log is not available yet.'}</p>
+      ) : (
+        <ul className="mt-3 max-h-[32rem] space-y-1.5 overflow-y-auto pr-1">
+          {entries.map((e) => (
+            <li
+              key={logKey(e)}
+              className={`${fresh.has(logKey(e)) ? 'tl-new ' : ''}flex items-start gap-2 rounded-md border border-neutral-200 py-1.5 pl-2 pr-3 text-sm dark:border-neutral-800`}
+              style={{ borderLeft: `4px solid ${e.color ?? NEUTRAL}` }}
+            >
+              <span aria-hidden className="w-5 shrink-0 text-center">
+                {KIND_ICON[e.kind] ?? '•'}
+              </span>
+              <span className="min-w-0 flex-1 break-words">{describeLog(e)}</span>
+              <span className="shrink-0 text-xs tabular-nums text-neutral-500 dark:text-neutral-400" title={new Date(e.at).toLocaleString()}>
+                {ago(now - Date.parse(e.at))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
 }
 
 export function Territories() {
-  const { data, error, loading } = useTerritory()
-  const fetchedAt = useRef(Date.now())
+  const { data, error, loading, fetchedAt } = useTerritory()
   const now = useTick()
   const [hover, setHover] = useState<string | null>(null)
   const [embed, setEmbed] = useState(false)
-  useEffect(() => {
-    if (data) fetchedAt.current = Date.now()
-  }, [data])
 
   if (!data) {
     if (loading) return <p className={muted}>Loading…</p>
     return <p className={`${box} ${muted}`}>The territory event is not reachable right now. This page retries every few seconds.</p>
   }
-  const clock = serverNow(data, fetchedAt.current, now)
+  const clock = serverNow(data, fetchedAt, now)
+  const age = now - fetchedAt
+  const stale = !!error || age > 45_000
 
   return (
     <div className="space-y-8">
+      <style>{css}</style>
       {error && <p className={muted}>Could not refresh just now. Showing the last update.</p>}
-      <Header data={data} now={clock} />
+      <Header data={data} now={clock} age={age} stale={stale} />
+
+      <div className="grid gap-8 lg:grid-cols-2">
+        <section>
+          <h2 className="text-xl font-semibold">Leaderboard</h2>
+          <Leaderboard data={data} />
+        </section>
+        <EventLog log={data.log} now={clock} />
+      </div>
 
       <section>
         <ZoneMap zones={data.zones} hover={hover} onHover={setHover} />
@@ -143,62 +324,21 @@ export function Territories() {
         {embed && <iframe title="Live 3D map of Gotham" src={LIVE_MAP_PATH} className="mt-3 h-[34rem] w-full rounded-lg border border-neutral-200 dark:border-neutral-800" loading="lazy" />}
       </section>
 
-      <div className="grid gap-8 md:grid-cols-2">
-        <section>
-          <h2 className="text-xl font-semibold">Standings</h2>
-          {data.standings.length === 0 ? (
-            <p className={`mt-2 ${muted}`}>No guild has scored yet. Hold a zone at the top of the hour to score.</p>
-          ) : (
-            <ol className="mt-3 space-y-2">
-              {data.standings.map((s) => (
-                <li key={s.guild} className={`${box} flex items-center justify-between gap-3 py-2`}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="w-6 text-right text-neutral-500">{s.place}</span>
-                    <span className="inline-block h-3 w-3 shrink-0 rounded-sm" style={{ background: s.color }} />
-                    <span className="truncate font-medium">{s.guild}</span>
-                  </span>
-                  <span className="shrink-0 text-sm text-neutral-600 dark:text-neutral-400">
-                    {s.zones} {s.zones === 1 ? 'zone' : 'zones'} · <b className="text-neutral-900 dark:text-neutral-100">{s.score}</b> pts
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
+      <section>
+        <h2 className="text-xl font-semibold">Zones</h2>
+        <ZoneCards zones={data.zones} hover={hover} onHover={setHover} now={clock} />
+      </section>
 
-          <h2 className="mt-8 text-xl font-semibold">Prizes</h2>
-          {data.prizes.length === 0 ? (
-            <p className={`mt-2 ${muted}`}>No prizes are set.</p>
-          ) : (
-            <ul className="mt-3 space-y-1 text-sm">
-              {data.prizes.map((p) => (
-                <li key={p.place}>
-                  <b>{ordinal(p.place)}</b>: {p.guild_points.toLocaleString('en-US')} guild points and {p.guild_xp.toLocaleString('en-US')} XP
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section>
-          <h2 className="text-xl font-semibold">Zones</h2>
-          <ul className="mt-3 space-y-2">
-            {data.zones.map((z) => (
-              <li
-                key={z.id}
-                className={`${box} py-2 ${hover === z.id ? 'ring-2 ring-neutral-400 dark:ring-neutral-600' : ''}`}
-                onMouseEnter={() => setHover(z.id)}
-                onMouseLeave={() => setHover(null)}
-              >
-                <div className="flex items-center gap-2">
-                  <span className="inline-block h-3 w-3 shrink-0 rounded-sm" style={{ background: z.state === 'neutral' ? NEUTRAL : z.color }} />
-                  <span className="font-medium">{z.name}</span>
-                </div>
-                <p className={`ml-5 ${muted}`}>{stateText(z, clock)}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
+      <section>
+        <h2 className="text-xl font-semibold">Prizes</h2>
+        <ul className="mt-3 space-y-1 text-sm">
+          {effectivePrizes(data.prizes).map((p) => (
+            <li key={p.place}>
+              <b>{ordinal(p.place)}</b>: {p.guild_points.toLocaleString('en-US')} guild points and {p.guild_xp.toLocaleString('en-US')} XP
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   )
 }
